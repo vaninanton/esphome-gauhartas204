@@ -6,30 +6,39 @@ esphome:
     - id: device_bathroom
       name: "Ванная"
       area_id: area_bathroom
+      relation: child
     - id: device_bathroom_hall
       name: "Холл ванной"
       area_id: area_bathroom_hall
+      relation: child
     - id: device_kitchen
       name: "Кухня"
       area_id: area_kitchen
+      relation: child
     - id: device_lobby
       name: "Прихожая"
       area_id: area_lobby
+      relation: child
     - id: device_living_room
       name: "Гостиная"
       area_id: area_living_room
+      relation: child
     - id: device_sleeping_room
       name: "Спальня"
       area_id: area_sleeping_room
+      relation: child
     - id: device_balcony
       name: "Балкон"
       area_id: area_balcony
+      relation: child
     - id: device_wardrobe
       name: "Гардеробная"
       area_id: area_wardrobe
+      relation: child
     - id: device_common
       name: "Управление"
       area_id: area_lobby
+      relation: child
   areas:
     - id: area_bathroom
       name: "Ванная"
