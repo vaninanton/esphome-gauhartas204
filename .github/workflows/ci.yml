@@ -13,8 +13,11 @@ on:
       - '*.yaml'
       - 'components/**'
       - '.github/workflows/ci.yml'
+  workflow_dispatch:
+  # Раз в неделю: ловить поломки новых версий ESPHome. GitHub выключает расписание через 60 дней
+  # без коммитов (так CI и выключился в ноябре 2026) — тогда включить его вручную в Actions.
   schedule:
-    - cron: '0 0 * * *'
+    - cron: '0 0 * * 1'
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event.pull_request.number || github.sha }}
@@ -27,7 +30,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # stable — как в publish-firmware.yml; beta добавляется в ночном прогоне,
+        # stable — как в publish-firmware.yml; beta добавляется в плановом прогоне,
         # чтобы заранее ловить поломки следующего релиза ESPHome, но не удваивать сборку на каждый PR
         esphome-version: ${{ github.event_name == 'schedule' && fromJSON('["stable", "beta"]') || fromJSON('["stable"]') }}
     steps:
