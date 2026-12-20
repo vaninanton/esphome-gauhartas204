@@ -91,6 +91,11 @@ logger:
 
 # API is a requirement of the dashboard import.
 api:
+  # Шифрование без ключа в YAML: прошивка публичная, поэтому ключ не зашит, а задаётся при первом
+  # подключении Home Assistant и хранится во флеше устройства.
+  encryption: {}
+  # Без HA устройству перезагружаться незачем: свет и вода работают через контроллер
+  reboot_timeout: 0s
   actions:
     # Подсветка клавиш выключателей: esphome.esphome_gauhartas204_set_backlight
     # codes — коды клавиш (как в событиях нажатий, например "100601"), state — зажечь/погасить.
@@ -554,16 +559,19 @@ text_sensor:
     entity_category: "diagnostic"
     on_value:
       - lambda: |-
+          // Помеха перед кадром («?*RA 1 …»): отрезаем всё до первого '*'
+          const size_t star = x.find('*');
+          const std::string line = (star == std::string::npos || star == 0) ? x : x.substr(star);
           // Пакет: '*' ... '$' (хвостовые пробелы игнорируются)
-          const char *b = x.c_str();
-          size_t len = x.size();
+          const char *b = line.c_str();
+          size_t len = line.size();
           while (len > 0 && (b[len-1] == ' ' || b[len-1] == '\t')) { len--; }
           const bool framed = len >= 2 && b[0] == '*' && b[len-1] == '$';
           // Любой кадр *RA/*RK приходит от контроллера — значит, он жив
-          if (framed && (x.compare(0, 4, "*RA ") == 0 || x.compare(0, 4, "*RK ") == 0))
+          if (framed && (line.compare(0, 4, "*RA ") == 0 || line.compare(0, 4, "*RK ") == 0))
             id(last_controller_response_millis) = millis();
           // *RA <модуль> <p0> <p1> ... <p7> $ — состояние порта N в позиции 6 + 2*N
-          const bool is_ra = framed && len >= 21 && x.compare(0, 4, "*RA ") == 0 && b[5] == ' ';
+          const bool is_ra = framed && len >= 21 && line.compare(0, 4, "*RA ") == 0 && b[5] == ' ';
           if (is_ra && b[4] == '1') {
             id(BathroomLight).publish_state(b[8] == '1');
             id(BathroomHall).publish_state(b[10] == '1');
@@ -581,11 +589,11 @@ text_sensor:
             id(LivingroomLight).publish_state(b[18] == '1');
             id(SleepingroomWardrobe).publish_state(b[20] == '1');
             id(status_activity_millis)[1] = millis();
-          } else if (framed && x.compare(0, 7, "*RK WM ") == 0) {
+          } else if (framed && line.compare(0, 7, "*RK WM ") == 0) {
             // *RK WM <состояние>$: ON — открыт, OFF/ALR — закрыт, прочие состояние клапана не меняют
             size_t end = len - 1;
             while (end > 7 && b[end-1] == ' ') { end--; }
-            const std::string state = x.substr(7, end - 7);
+            const std::string state = line.substr(7, end - 7);
             if (id(water_module_state).state != state)
               id(water_module_state).publish_state(state);
             if (state == "ON" || state == "OFF" || state == "ALR") {
@@ -596,7 +604,7 @@ text_sensor:
               }
             }
             id(status_activity_millis)[2] = millis();
-          } else if (framed && x.compare(0, 4, "*RK ") == 0) {
+          } else if (framed && line.compare(0, 4, "*RK ") == 0) {
             // *RK <модуль> <кнопка> <0|1> $ — подсветка клавиши; отдельно обрабатывать нечего
           } else if (framed && len == 8 && std::all_of(b + 1, b + 7, [](char c) { return c >= '0' && c <= '9'; })) {
             // *10XXYY$ — нажатие клавиши выключателя XX. YY: 01/04 — короткое нажатие верхней/нижней,
@@ -617,7 +625,7 @@ text_sensor:
             const char *type = nullptr;
             event::Event *ev = nullptr;
             for (const auto &sw : switches) {
-              if (x.compare(1, 4, sw.num) != 0) continue;
+              if (line.compare(1, 4, sw.num) != 0) continue;
               ev = sw.ev;
               if (b[5] == '0') {
                 switch (b[6]) {
@@ -634,16 +642,21 @@ text_sensor:
             if (type != nullptr) {
               ev->trigger(type);
             } else {
-              ESP_LOGW("gauhartas", "Неизвестная клавиша выключателя: %s", x.c_str());
-              id(latestSerialUnknown).publish_state(x);
+              ESP_LOGW("gauhartas", "Неизвестная клавиша выключателя: %s", line.c_str());
+              id(latestSerialUnknown).publish_state(line);
             }
-          } else if (len == 7 && x.compare(0, 7, "*WM ON$") == 0) {
+          } else if (len == 7 && line.compare(0, 7, "*WM ON$") == 0) {
             // Выключатель воды; состояние клапана придёт следом ответом *RK WM
             id(water_button).trigger("ON");
-          } else if (len == 8 && x.compare(0, 8, "*WM OFF$") == 0) {
+          } else if (len == 8 && line.compare(0, 8, "*WM OFF$") == 0) {
             id(water_button).trigger("OFF");
           } else {
-            id(latestSerialUnknown).publish_state(x);
+            // Битый ответ статуса — перезапросить модуль на ближайшем тике (≤ 3 с), а не через 120 с
+            if (line.compare(0, 5, "*RA 1") == 0)
+              id(status_activity_millis)[0] = 0;
+            else if (line.compare(0, 5, "*RA 2") == 0)
+              id(status_activity_millis)[1] = 0;
+            id(latestSerialUnknown).publish_state(line);
           }
   # Последнее состояние модуля воды: ON, OFF, ALR (протечка), WSD (нет связи с датчиком), LOW (батарейка)
   - platform: template
